@@ -1,0 +1,195 @@
+local Players = game:GetService("Players")
+local TweenService = game:GetService("TweenService")
+local RunService = game:GetService("RunService")
+
+local MODEL_ID = 77427724237915
+local player = Players.LocalPlayer
+
+local playerModelCache = nil
+local isCurrentlyBlaze = false
+local currentCustomModel = nil
+
+
+-- UI
+local function showMeow()
+    local gui = Instance.new("ScreenGui")
+    gui.ResetOnSpawn = false
+    gui.Parent = player:WaitForChild("PlayerGui")
+
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(0, 260, 0, 110)
+    frame.Position = UDim2.new(1, 60, 0.3, 0)
+    frame.BackgroundColor3 = Color3.fromRGB(170, 40, 220)
+    frame.BorderSizePixel = 0
+    frame.Parent = gui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 25)
+    corner.Parent = frame
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = "MEOW."
+    label.TextColor3 = Color3.new(1, 1, 1)
+    label.TextScaled = true
+    label.Font = Enum.Font.GothamBlack
+    label.Parent = frame
+
+    TweenService:Create(frame, TweenInfo.new(0.65, Enum.EasingStyle.Back), {
+        Position = UDim2.new(1, -270, 0.3, 0)
+    }):Play()
+
+    task.delay(3.8, function()
+        if gui and gui.Parent then gui:Destroy() end
+    end)
+end
+
+local function getPlayerModel()
+    if not playerModelCache or not playerModelCache.Parent then
+        local folder = workspace:FindFirstChild("Players")
+        if folder then
+            playerModelCache = folder:FindFirstChild(player.Name)
+        end
+    end
+    return playerModelCache
+end
+
+local function isBlaze()
+    local model = getPlayerModel()
+    return model and model:GetAttribute("Character") == "Blaze"
+end
+
+local function hideDefaultAvatar(char)
+    local custom = char:FindFirstChild("BlazeModel")
+
+    for _, v in ipairs(char:GetDescendants()) do
+        if custom and v:IsDescendantOf(custom) then continue end
+
+        if v:IsA("BasePart") then
+            v.Transparency = 1
+            v.CanCollide = true
+        elseif v:IsA("Decal") then
+            v.Transparency = 1
+        elseif v:IsA("Accessory") then
+            v:Destroy()
+        end
+    end
+end
+
+local function weldModel(char, model)
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    
+    if not model.PrimaryPart then
+        local p = model:FindFirstChildWhichIsA("BasePart")
+        if p then
+            model.PrimaryPart = p
+        end
+    end
+
+    local main = model.PrimaryPart
+    if not main then return end
+
+    
+    for _, v in ipairs(model:GetDescendants()) do
+        if v:IsA("BasePart") then
+            v.CanCollide = false
+            v.Massless = true
+            v.Anchored = false
+        end
+    end
+
+    
+    model:PivotTo(root.CFrame)
+
+    
+    local weld = Instance.new("WeldConstraint")
+    weld.Part0 = root
+    weld.Part1 = main
+    weld.Parent = main
+end
+
+
+
+local function applyCustomModel()
+    local char = player.Character
+    if not char then return end
+
+    if currentCustomModel and currentCustomModel.Parent then return end
+
+    local success, asset = pcall(function()
+        return game:GetObjects("rbxassetid://" .. MODEL_ID)[1]
+    end)
+
+    if not success or not asset then
+        warn("FAILED TO LOAD MODEL")
+        return
+    end
+
+    local model = asset
+    model.Name = "BlazeModel"
+    model.Parent = char
+
+    
+    local hum = model:FindFirstChildOfClass("Humanoid")
+    if hum then hum:Destroy() end
+
+    currentCustomModel = model
+
+    hideDefaultAvatar(char)
+    weldModel(char, model)
+
+    showMeow()
+    print("✅ WORKING PERFECTLY NOW")
+end
+
+
+local function startScript()
+    applyCustomModel()
+end
+
+
+local function stopScript()
+    if currentCustomModel then
+        currentCustomModel:Destroy()
+        currentCustomModel = nil
+    end
+end
+
+
+local function onHeartbeat()
+    local blazeCheck = isBlaze()
+
+    if blazeCheck ~= isCurrentlyBlaze then
+        isCurrentlyBlaze = blazeCheck
+
+        if blazeCheck then
+            startScript()
+        else
+            stopScript()
+        end
+    end
+end
+
+
+RunService.Heartbeat:Connect(onHeartbeat)
+
+player.CharacterAdded:Connect(function()
+    task.wait(1)
+
+    playerModelCache = nil
+
+    if currentCustomModel then
+        currentCustomModel:Destroy()
+        currentCustomModel = nil
+    end
+
+    onHeartbeat()
+end)
+
+if player.Character then
+    task.wait(1)
+    onHeartbeat()
+end
