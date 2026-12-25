@@ -1,0 +1,889 @@
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+
+local reskin = {
+    model = nil,
+    motor = nil,
+    isTarget = false,
+    currentAnim = nil,
+    currentSession = 0,
+    emotePlaying = false,
+    isSliding = false,
+    isShooting = false,
+    audio = nil,
+    isInLMS = false,
+    lmsModel = nil,
+    animator = nil
+}
+
+local ASSET_ID = 76889769562684
+local LMS_ASSET_ID = 117419287797523
+local targetCharacters = {"Blaze"}
+
+-- Animation IDs
+local animIds = {
+    Idle = "rbxassetid://101535052028184",
+    Walk = "rbxassetid://83638241246562",
+    Run = "rbxassetid://111832051535988",
+    Fall = "rbxassetid://129887519880329",
+    Jump = "rbxassetid://131035860836096",
+    Shoot = "rbxassetid://131946657144356",
+    Slide = "rbxassetid://89945120079993"
+}
+
+local tracks = {}
+
+-- vainglory and bravado Config
+local AUDIO_URL = "https://raw.githubusercontent.com/mrxstardex/VAB/main/VAB.mp3"
+local AUDIO_FILENAME = "VAB.mp3"
+
+-- Bounce Config
+local SLAM_DOWNWARD_SPEED = -124
+local BASE_BOUNCE = 175
+local FALL_MULTIPLIER = 0.8
+local PLAYER_BOUNCE_BONUS = 20
+local MAX_BOUNCE = 350
+
+local isSlamming = false
+local startSlamY = 0
+local slamConn = nil
+
+-- Keyframe Data (Only for Emote)
+local KeyframeData = {
+  ["shadowpose2"] = {
+    Loop = false,
+    Priority = 2,
+    Keyframes = {
+      {
+        Time = 0,
+        Poses = {
+          {
+            Name = "HumanoidRootPart",
+            CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1),
+            EasingStyle = 0,
+            EasingDirection = 0,
+            SubPoses = {
+              {
+                Name = "Waist",
+                CFrame = CFrame.new(7.4096024e-06, 3.45628166, -1.08033419e-05, 0.93813777, 0.199001104, 0.283365697, -0.222764775, 0.973379672, 0.0539247319, -0.26509133, -0.113712728, 0.957494557),
+                EasingStyle = 0,
+                EasingDirection = 0,
+                SubPoses = {
+                  {
+                    Name = "Cylinder.0433",
+                    CFrame = CFrame.new(-1.86264515e-09, 7.4505806e-09, 3.7252903e-09, 0.85588789, -0.196115673, 0.478533655, 0.410223573, 0.82090354, -0.397283226, -0.314916372, 0.536335707, 0.783052683),
+                    EasingStyle = 0,
+                    EasingDirection = 0,
+                    SubPoses = {
+                      {
+                        Name = "Cylinder.007",
+                        CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.977204382, 0.212300822, 0, -0.212300822, 0.977204382),
+                        EasingStyle = 0,
+                        EasingDirection = 0,
+                        SubPoses = {
+                          {
+                            Name = "Cylinder.008",
+                            CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.976044953, 0.217568845, 0, -0.217568845, 0.976044953),
+                            EasingStyle = 0,
+                            EasingDirection = 0,
+                            SubPoses = {
+                              {
+                                Name = "Cylinder.006",
+                                CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.9599998, 0.280000716, 0, -0.280000716, 0.9599998),
+                                EasingStyle = 0,
+                                EasingDirection = 0,
+                                SubPoses = {
+                                  {
+                                    Name = "Cylinder.005",
+                                    CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.9876405, 0.156736165, 0, -0.156736165, 0.9876405),
+                                    EasingStyle = 0,
+                                    EasingDirection = 0,
+                                    SubPoses = {
+                                      {
+                                        Name = "Sphere.018",
+                                        CFrame = CFrame.new(-7.4505806e-09, -2.98023224e-08, 0, 0.96671623, 0.0999313146, -0.235527948, -0.102823988, 0.994699597, 0, 0.234279543, 0.024217926, 0.971867561),
+                                        EasingStyle = 0,
+                                        EasingDirection = 0,
+                                        SubPoses = {
+                                          {
+                                            Name = "Shoe1",
+                                            CFrame = CFrame.new(1.86264515e-09, 2.98023224e-08, 5.96046448e-08, 0.987260342, 0.156584397, -0.0282524899, -0.13959451, 0.937600017, 0.31846416, 0.0763560534, -0.31046322, 0.947513759),
+                                            EasingStyle = 0,
+                                            EasingDirection = 0,
+                                          },
+                                        }
+                                      },
+                                    }
+                                  },
+                                }
+                              },
+                            }
+                          },
+                        }
+                      },
+                    }
+                  },
+                  {
+                    Name = "Cylinder.043",
+                    CFrame = CFrame.new(-0.1422005, 0.148244053, -0.150960565, 0.792076647, 0.571242273, -0.215166822, -0.159265772, -0.146882325, -0.976247847, -0.58927834, 0.807531953, -0.0253628045),
+                    EasingStyle = 0,
+                    EasingDirection = 0,
+                    SubPoses = {
+                      {
+                        Name = "Cylinder.045",
+                        CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.985793173, 0.167964071, 0, -0.167964071, 0.985793173),
+                        EasingStyle = 0,
+                        EasingDirection = 0,
+                        SubPoses = {
+                          {
+                            Name = "Cylinder.044",
+                            CFrame = CFrame.new(0, -1.49011612e-08, -1.49011612e-08, 1, 0, 0, 0, 0.755981863, 0.654592633, 0, -0.654592633, 0.755981863),
+                            EasingStyle = 0,
+                            EasingDirection = 0,
+                            SubPoses = {
+                              {
+                                Name = "Cylinder.046",
+                                CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.676866114, 0.736106038, 0, -0.736106038, 0.676866114),
+                                EasingStyle = 0,
+                                EasingDirection = 0,
+                                SubPoses = {
+                                  {
+                                    Name = "Cylinder.047",
+                                    CFrame = CFrame.new(0, 0, 0, 1, 0, 0, 0, 0.766264498, 0.642525256, 0, -0.642525256, 0.766264498),
+                                    EasingStyle = 0,
+                                    EasingDirection = 0,
+                                    SubPoses = {
+                                      {
+                                        Name = "Sphere.032",
+                                        CFrame = CFrame.new(-1.49011612e-08, -2.98023224e-08, 1.49011612e-08, 0.932713985, 0.2017553, -0.298896968, -0.199468479, 0.979148448, 0.0384793356, 0.300427884, 0.0237303004, 0.953509331),
+                                        EasingStyle = 0,
+                                        EasingDirection = 0,
+                                        SubPoses = {
+                                          {
+                                            Name = "Shoe2",
+                                            CFrame = CFrame.new(-7.4505806e-09, -1.49011612e-08, 0, 0.988617241, 0.148632169, 0.0233335644, -0.148590788, 0.988892555, -0.0035070728, -0.0235956516, 0, 0.999721587),
+                                            EasingStyle = 0,
+                                            EasingDirection = 0,
+                                          },
+                                        }
+                                      },
+                                    }
+                                  },
+                                }
+                              },
+                            }
+                          },
+                        }
+                      },
+                    }
+                  },
+                  {
+                    Name = "Body",
+                    CFrame = CFrame.new(0, -2.98023224e-08, 5.58793545e-09, 0.8990165, -0.369693637, 0.234724864, 0.369645059, 0.928038716, 0.0458962023, -0.234801337, 0.0455034487, 0.970977724),
+                    EasingStyle = 0,
+                    EasingDirection = 0,
+                    SubPoses = {
+                      {
+                        Name = "Cylinder.013",
+                        CFrame = CFrame.new(-0.189476907, -0.219671279, 0.0915345922, 0.762705445, 0.209699586, 0.611805916, 0.646561742, -0.26980406, -0.713556945, 0.0154351965, 0.939804256, -0.341364771),
+                        EasingStyle = 0,
+                        EasingDirection = 0,
+                        SubPoses = {
+                          {
+                            Name = "Cylinder.011",
+                            CFrame = CFrame.new(0, -1.11758709e-08, 1.09139364e-11, 0.859865963, -0.510519922, 4.31749504e-06, 0.510519803, 0.859865963, -0.000188373087, 9.24557389e-05, 0.000164179801, 1),
+                            EasingStyle = 0,
+                            EasingDirection = 0,
+                            SubPoses = {
+                              {
+                                Name = "Cylinder.012",
+                                CFrame = CFrame.new(7.4505806e-09, 0, -3.63797881e-12, 0.876839399, -0.48078379, -0.000269252632, 0.48078379, 0.876839161, -0.00015742486, 0.000311778567, 8.58405838e-06, 1),
+                                EasingStyle = 0,
+                                EasingDirection = 0,
+                                SubPoses = {
+                                  {
+                                    Name = "Cylinder.010",
+                                    CFrame = CFrame.new(7.4505806e-09, -1.86264515e-09, 0, 0.977463663, -0.21110335, 1.94538006e-06, 0.21110335, 0.977463663, -1.8222865e-05, 1.94538006e-06, 1.8222865e-05, 1),
+                                    EasingStyle = 0,
+                                    EasingDirection = 0,
+                                    SubPoses = {
+                                      {
+                                        Name = "Cylinder.001",
+                                        CFrame = CFrame.new(0, 0, 0, 0.991089284, 0.133199394, 0, -0.133199394, 0.991089284, 0, 0, 0, 1),
+                                        EasingStyle = 0,
+                                        EasingDirection = 0,
+                                        SubPoses = {
+                                          {
+                                            Name = "Cylinder.034",
+                                            CFrame = CFrame.new(0, 0, 1.8189894e-12, 0.90960294, -0.415478677, 6.34894661e-08, 0.415478677, 0.90960294, -2.3632154e-09, 6.46710987e-08, 7.79419285e-09, 1),
+                                            EasingStyle = 0,
+                                            EasingDirection = 0,
+                                            SubPoses = {
+                                              {
+                                                Name = "Left Hand",
+                                                CFrame = CFrame.new(5.58793545e-09, 0, 0, 0.950299919, 0.311333984, -9.3454446e-06, -0.311336279, 0.950299323, 9.5965072e-07, 4.4399435e-06, 2.11681231e-06, 1),
+                                                EasingStyle = 0,
+                                                EasingDirection = 0,
+                                                SubPoses = {
+                                                  {
+                                                    Name = "Cylinder.020",
+                                                    CFrame = CFrame.new(0.0322169811, 0.0254966319, -0.0536426604, 0.856871009, 0.509593606, 0.0780155957, -0.40095526, 0.563636124, 0.722183645, 0.324047685, -0.65009892, 0.687287807),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.019",
+                                                        CFrame = CFrame.new(0, 0, -3.7252903e-09, 1, 0, 0, 0, 0.504581034, 0.863364339, 0, -0.863364339, 0.504581034),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                  {
+                                                    Name = "Cylinder.028",
+                                                    CFrame = CFrame.new(3.7252903e-09, -7.4505806e-09, 0, 0.567420959, -0.822434127, 0.0404416919, 0.814635754, 0.553526819, -0.173137426, 0.120008573, 0.131187066, 0.984067023),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.029",
+                                                        CFrame = CFrame.new(0, 0, 0, 0.267820716, -0.96346879, 0, 0.96346879, 0.267820716, 0, 0, 0, 1),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                  {
+                                                    Name = "Cylinder.031",
+                                                    CFrame = CFrame.new(4.94765118e-10, 0, 2.09547579e-09, 0.437793523, -0.86732614, 0.236816809, 0.894899547, 0.445729494, -0.021908801, -0.0865541548, 0.221518785, 0.971307218),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.030",
+                                                        CFrame = CFrame.new(0, 0, 0, 0.430456817, -0.902611196, 0, 0.902611196, 0.430456817, 0, 0, 0, 1),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                  {
+                                                    Name = "Cylinder.021",
+                                                    CFrame = CFrame.new(-1.11758709e-08, 7.4505806e-09, 2.93948688e-09, 0.439809531, -0.854449451, 0.276556879, 0.889127612, 0.457659394, 0, -0.126568854, 0.245894358, 0.960997522),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.027",
+                                                        CFrame = CFrame.new(-7.4505806e-09, 0, 0, 0.0163668096, -0.999866068, 0, 0.999866068, 0.0163668096, 0, 0, 0, 1),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                }
+                                              },
+                                            }
+                                          },
+                                        }
+                                      },
+                                    }
+                                  },
+                                }
+                              },
+                            }
+                          },
+                        }
+                      },
+                      {
+                        Name = "Head",
+                        CFrame = CFrame.new(-5.96046448e-08, -1.1920929e-07, 0, 0.995647311, 0.0340767354, 0.0867492929, -0.0482270122, 0.984835207, 0.166654214, -0.0797547475, -0.170112461, 0.982192039),
+                        EasingStyle = 0,
+                        EasingDirection = 0,
+                        SubPoses = {
+                          {
+                            Name = "eye2",
+                            CFrame = CFrame.new(0.126949906, 0, -5.54915669e-09, 1, 0, 0, 0, 1, 0, 0, 0, 1),
+                            EasingStyle = 0,
+                            EasingDirection = 0,
+                          },
+                          {
+                            Name = "eye1",
+                            CFrame = CFrame.new(0.350188404, -0.122629263, 0.272632718, 0.72240293, -0.0351826251, -0.690576613, 0.155870214, 0.98128581, 0.113060437, 0.673675358, -0.189315528, 0.714367628),
+                            EasingStyle = 0,
+                            EasingDirection = 0,
+                          },
+                        }
+                      },
+                      {
+                        Name = "Cylinder.026",
+                        CFrame = CFrame.new(0.249055371, -0.128694028, 0.00804854929, 0.950457633, 0.200328186, -0.237695068, -0.193447068, 0.979722261, 0.0521791875, 0.243328094, -0.00361269899, 0.969937325),
+                        EasingStyle = 0,
+                        EasingDirection = 0,
+                        SubPoses = {
+                          {
+                            Name = "Cylinder.028",
+                            CFrame = CFrame.new(-7.4505806e-09, 4.65661287e-10, 4.65661287e-10, 0.997662663, 0.0464742295, 0.0500932038, -0.0465326495, 0.998916745, 0, -0.0500389412, -0.00233096955, 0.998744547),
+                            EasingStyle = 0,
+                            EasingDirection = 0,
+                            SubPoses = {
+                              {
+                                Name = "Cylinder.027",
+                                CFrame = CFrame.new(0, 0, 0, 0.995496213, 0.0487607308, 0.0813000277, -0.0489226803, 0.998802543, 0, -0.0812026709, -0.00397741515, 0.996689677),
+                                EasingStyle = 0,
+                                EasingDirection = 0,
+                                SubPoses = {
+                                  {
+                                    Name = "Cylinder.029",
+                                    CFrame = CFrame.new(0, 4.65661287e-10, -4.65661287e-10, 0.997788906, 0.051188577, 0.0423915461, -0.0512346365, 0.998686671, 0, -0.0423358716, -0.00217191549, 0.999101043),
+                                    EasingStyle = 0,
+                                    EasingDirection = 0,
+                                    SubPoses = {
+                                      {
+                                        Name = "Cylinder.030",
+                                        CFrame = CFrame.new(-1.49011612e-08, 9.31322575e-10, 9.31322575e-10, 0.996664166, 0.0615768507, 0.0535619557, -0.0616653673, 0.998096883, 0, -0.0534600206, -0.00330291758, 0.998564541),
+                                        EasingStyle = 0,
+                                        EasingDirection = 0,
+                                        SubPoses = {
+                                          {
+                                            Name = "Cylinder.014",
+                                            CFrame = CFrame.new(7.4505806e-09, 0, 1.86264515e-09, 0.996296585, 0, -0.0859836638, 0, 1, 0, 0.0859836638, 0, 0.996296585),
+                                            EasingStyle = 0,
+                                            EasingDirection = 0,
+                                            SubPoses = {
+                                              {
+                                                Name = "Right Hand",
+                                                CFrame = CFrame.new(-1.5810132e-05, -2.32122838e-05, 5.75184822e-06, 0.991830289, 0.0638435408, 0.110440031, -0.0443154126, 0.984272599, -0.171007618, -0.119620845, 0.164716274, 0.979060352),
+                                                EasingStyle = 0,
+                                                EasingDirection = 0,
+                                                SubPoses = {
+                                                  {
+                                                    Name = "Cylinder.005",
+                                                    CFrame = CFrame.new(0, 3.7252903e-09, 0, 0.929567277, -0.368652731, 0, 0.368652731, 0.929567277, 0, 0, 0, 1),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.006",
+                                                        CFrame = CFrame.new(0, 0, 0, 0.958080649, -0.286498636, 0, 0.286498636, 0.958080649, 0, 0, 0, 1),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                  {
+                                                    Name = "Cylinder.017",
+                                                    CFrame = CFrame.new(0.13321808, 0.0688480437, -0.135163546, 0.83025825, 0, -0.557378888, 0.262498558, 0.882158995, 0.391011566, 0.491696805, -0.470951736, 0.732419789),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.018",
+                                                        CFrame = CFrame.new(0, 0, -7.4505806e-09, 0.989696205, 0, 0.14318338, 0, 1, 0, -0.14318338, 0, 0.989696205),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                  {
+                                                    Name = "Cylinder.016",
+                                                    CFrame = CFrame.new(0, 0, 9.31322575e-10, 0.942109346, -0.306417346, 0.136155605, 0.303266615, 0.951897264, 0.0438287184, -0.143036023, 0, 0.989717484),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.009",
+                                                        CFrame = CFrame.new(0, 0, 0, 0.963717282, -0.266925156, 0, 0.266925156, 0.963717282, 0, 0, 0, 1),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                  {
+                                                    Name = "Cylinder.008",
+                                                    CFrame = CFrame.new(0, 0, 0, 0.888228416, -0.446376741, -0.108618937, 0.443076104, 0.894845128, -0.054182522, 0.121382944, 0, 0.992605746),
+                                                    EasingStyle = 0,
+                                                    EasingDirection = 0,
+                                                    SubPoses = {
+                                                      {
+                                                        Name = "Cylinder.007",
+                                                        CFrame = CFrame.new(0, 0, 0, 0.960106373, -0.279634982, 0, 0.279634982, 0.960106373, 0, 0, 0, 1),
+                                                        EasingStyle = 0,
+                                                        EasingDirection = 0,
+                                                      },
+                                                    }
+                                                  },
+                                                }
+                                              },
+                                            }
+                                          },
+                                        }
+                                      },
+                                    }
+                                  },
+                                }
+                              },
+                            }
+                          },
+                        }
+                      },
+                    }
+                  },
+                }
+              },
+            }
+          },
+        }
+      },
+    }
+  },
+
+}
+
+local function normalize(name)
+    return name:gsub("%s+", ""):lower()
+end
+
+local KeyframePlayer = {}
+KeyframePlayer.__index = KeyframePlayer
+
+function KeyframePlayer.new(model)
+    local self = setmetatable({}, KeyframePlayer)
+    self.Model = model
+    self.Joints = {}
+    self.IsPlaying = false
+    self.CurrentSession = 0
+    
+    for _, v in ipairs(model:GetDescendants()) do
+        if v:IsA("Motor6D") or v:IsA("Bone") then
+            self.Joints[normalize(v.Name)] = v
+        end
+    end
+    
+    return self
+end
+
+function KeyframePlayer:FindPose(poses, name)
+    local target = normalize(name)
+    for _, pose in ipairs(poses) do
+        if normalize(pose.Name) == target then
+            return pose
+        end
+    end
+    return nil
+end
+
+function KeyframePlayer:ApplyInterpolatedPoses(poses1, poses2, alpha)
+    for _, p1 in ipairs(poses1) do
+        local p2 = self:FindPose(poses2, p1.Name)
+        local joint = self.Joints[normalize(p1.Name)]
+        
+        if joint then
+            local cf1 = p1.CFrame
+            local cf2 = p2 and p2.CFrame or cf1
+            joint.Transform = cf1:Lerp(cf2, alpha)
+        end
+        
+        if p1.SubPoses then
+            self:ApplyInterpolatedPoses(p1.SubPoses, p2 and p2.SubPoses or {}, alpha)
+        end
+    end
+end
+
+function KeyframePlayer:Play(animName, loop)
+    local data = KeyframeData[animName]
+    if not data then return end
+    
+    self.IsPlaying = true
+    self.CurrentSession = self.CurrentSession + 1
+    local playSession = self.CurrentSession
+    
+    task.spawn(function()
+        while self.IsPlaying and self.CurrentSession == playSession do
+            local keyframes = data.Keyframes
+            for i = 1, #keyframes do
+                if not self.IsPlaying or self.CurrentSession ~= playSession then break end
+                
+                local kf1 = keyframes[i]
+                local kf2 = keyframes[i % #keyframes + 1]
+                local duration = kf2.Time - kf1.Time
+                if duration <= 0 then duration = 0.05 end
+                
+                local start = tick()
+                while tick() - start < duration do
+                    if not self.IsPlaying or self.CurrentSession ~= playSession then break end
+                    local alpha = (tick() - start) / duration
+                    self:ApplyInterpolatedPoses(kf1.Poses, kf2.Poses, alpha)
+                    RunService.Heartbeat:Wait()
+                end
+            end
+            if not loop then break end
+        end
+        if self.CurrentSession == playSession then
+            self.IsPlaying = false
+        end
+    end)
+end
+
+function KeyframePlayer:Stop()
+    self.IsPlaying = false
+    self.CurrentSession = self.CurrentSession + 1
+end
+
+local kfPlayer = nil
+
+local function loadCustomAsset(url, filename)
+    if not isfile(filename) then
+        writefile(filename, game:HttpGet(url))
+    end
+    return getcustomasset(filename)
+end
+
+local function setupAudio()
+    if reskin.audio then return end
+    
+    local success, soundId = pcall(function()
+        return loadCustomAsset(AUDIO_URL, AUDIO_FILENAME)
+    end)
+    
+    if success then
+        local sound = Instance.new("Sound")
+        sound.Name = "BlazeTheme"
+        sound.SoundId = soundId
+        sound.Looped = true
+        sound.Volume = 2
+        sound.Parent = game:GetService("SoundService")
+        sound:Play()
+        reskin.audio = sound
+    end
+end
+
+local function getPlayerModel()
+    local playersFolder = workspace:FindFirstChild("Players")
+    if playersFolder then
+        return playersFolder:FindFirstChild(player.Name)
+    end
+    return nil
+end
+
+local function isTargetCharacter()
+    local model = getPlayerModel()
+    if not model then return false end
+    local charAttr = model:GetAttribute("Character") or player:GetAttribute("Character")
+    if not charAttr then return false end
+    local charName = tostring(charAttr)
+    for _, t in ipairs(targetCharacters) do
+        if charName == t then return true end
+    end
+    return false
+end
+
+local function isLastLife()
+local model = getPlayerModel()
+return model and model:GetAttribute("LastLife") == true
+end
+
+local function purgeScripts(model)
+    for _, child in ipairs(model:GetDescendants()) do
+        if child:IsA("LocalScript") or child:IsA("Script") then child:Destroy() end
+    end
+end
+
+local function stopAllTracks()
+    for _, track in pairs(tracks) do
+        track:Stop()
+    end
+    if kfPlayer then kfPlayer:Stop() end
+end
+
+local function playTrack(name)
+    if not reskin.animator then return end
+    if reskin.currentAnim == name then return end
+    
+    stopAllTracks()
+    
+    if name == "shadowpose2" then
+        if kfPlayer then kfPlayer:Play("shadowpose2", true) end
+    else
+        local track = tracks[name]
+        if not track then
+            local anim = Instance.new("Animation")
+            anim.AnimationId = animIds[name]
+            track = reskin.animator:LoadAnimation(anim)
+            tracks[name] = track
+        end
+        track:Play()
+    end
+    reskin.currentAnim = name
+end
+
+local function loadAsset(id)
+local ok, objects = pcall(game.GetObjects, game, "rbxassetid://" .. id)
+if not ok or not objects or #objects == 0 then return nil end
+return objects[1]:Clone()
+end
+
+local function setupCharacter(char)
+    if not isTargetCharacter() then return end
+    
+    local originalParts = {}
+    for _, v in ipairs(char:GetDescendants()) do
+        if v:IsA('BasePart') then table.insert(originalParts, v) end
+    end
+    for _, part in ipairs(originalParts) do part.Transparency = 1 end
+    
+    local playersFolder = workspace:FindFirstChild('Players')
+    local oldVisual = playersFolder and playersFolder:FindFirstChild(player.Name)
+    if oldVisual then
+        for _, v in ipairs(oldVisual:GetDescendants()) do
+            if v:IsA('BasePart') then v.Transparency = 1 end
+        end
+    end
+    
+    local mdl = loadAsset(ASSET_ID)
+    if not mdl then return end
+    reskin.model = mdl
+    if oldVisual then mdl.Parent = oldVisual else mdl.Parent = char end
+
+    task.wait(0.5)
+
+    local lastLifeActive = isLastLife()
+    if lastLifeActive then
+        local brokenFolder = mdl:FindFirstChild('Broken')
+        if brokenFolder then
+            for _, part in ipairs(brokenFolder:GetDescendants()) do
+                if part:IsA('BasePart') then part.Transparency = 0 end
+            end
+        end
+        local circularFolder = mdl:FindFirstChild('Circular')
+        if circularFolder then
+            for _, part in ipairs(circularFolder:GetDescendants()) do
+                if part:IsA('BasePart') then part.Transparency = 1 end
+            end
+        end
+    end 
+
+    local hrp = char:FindFirstChild('HumanoidRootPart')
+    local newHrp = mdl:FindFirstChild('HumanoidRootPart')
+    if not hrp or not newHrp then mdl:Destroy(); reskin.model = nil; return end
+    
+    newHrp.Anchored = true
+    newHrp.Transparency = 1
+    
+    local existingHum = mdl:FindFirstChildOfClass('Humanoid')
+    if existingHum then existingHum:Destroy() end
+    local existingAnim = mdl:FindFirstChildOfClass('Animator')
+    if existingAnim then existingAnim:Destroy() end
+    
+    local humanoid = char:WaitForChild('Humanoid')
+    local mainAnimator = humanoid:FindFirstChildOfClass('Animator')
+    if not mainAnimator then
+        mainAnimator = Instance.new('Animator')
+        mainAnimator.Parent = humanoid
+    end
+    reskin.animator = mainAnimator
+    
+    for _, v in ipairs(mdl:GetDescendants()) do
+        if v:IsA('BasePart') then v.CanCollide = false end
+    end
+    
+    newHrp.CFrame = hrp.CFrame
+    
+    local syncConn
+    syncConn = RunService.Stepped:Connect(function()
+        if not char.Parent or not hrp.Parent or not newHrp.Parent then
+            if syncConn then syncConn:Disconnect() end
+            return
+        end
+        newHrp.CFrame = hrp.CFrame
+    end)
+    
+    kfPlayer = KeyframePlayer.new(mdl)
+
+    local function monitorLastLife()
+        while char and char.Parent do
+            local lastLifeActive = isLastLife()
+            local brokenFolder = mdl:FindFirstChild('Broken')
+            local circularFolder = mdl:FindFirstChild('Circular')
+
+            if lastLifeActive then
+                if brokenFolder then
+                    for _, part in ipairs(brokenFolder:GetDescendants()) do
+                        if part:IsA('BasePart') then part.Transparency = 0 end
+                    end
+                end
+                if circularFolder then
+                    for _, part in ipairs(circularFolder:GetDescendants()) do
+                        if part:IsA('BasePart') then part.Transparency = 1 end
+                    end
+                end
+            else
+                if brokenFolder then
+                    for _, part in ipairs(brokenFolder:GetDescendants()) do
+                        if part:IsA('BasePart') then part.Transparency = 1 end
+                    end
+                end
+                if circularFolder then
+                    for _, part in ipairs(circularFolder:GetDescendants()) do
+                        if part:IsA('BasePart') then part.Transparency = 0 end
+                    end
+                end
+            end
+            task.wait(0.5)
+        end
+    end
+    task.spawn(monitorLastLife)
+end
+local function updateMovement(char)
+    if reskin.emotePlaying or reskin.isSliding or reskin.isShooting or isSlamming or reskin.isInLMS then return end
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return end
+    local state = humanoid:GetState()
+
+    if state == Enum.HumanoidStateType.Jumping or state == Enum.HumanoidStateType.Freefall then
+        playTrack("Idle")
+    else
+        local moving = humanoid.MoveDirection.Magnitude > 0.1
+        local model = getPlayerModel()
+        local speedBoost = model and model:GetAttribute("SpeedBoost") or 1
+        if moving then
+            if speedBoost >= 2 then playTrack("Run") else playTrack("Walk") end
+        else
+            playTrack("Idle")
+        end
+    end
+end
+
+local function executeSlamBounce(hrp, hitPart)
+    if slamConn then slamConn:Disconnect(); slamConn = nil end
+    local fallDistance = math.max(0, startSlamY - hrp.Position.Y)
+    local totalBounce = math.min(BASE_BOUNCE + (fallDistance * FALL_MULTIPLIER), MAX_BOUNCE)
+    hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, totalBounce, hrp.AssemblyLinearVelocity.Z)
+    task.wait(0.3); isSlamming = false
+end
+
+local function initiateGroundSlam()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp or isSlamming then return end
+    isSlamming = true; startSlamY = hrp.Position.Y; playTrack("Jump")
+    hrp.AssemblyLinearVelocity = Vector3.new(hrp.AssemblyLinearVelocity.X, SLAM_DOWNWARD_SPEED, hrp.AssemblyLinearVelocity.Z)
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterDescendantsInstances = {char}
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+    slamConn = RunService.Heartbeat:Connect(function()
+        local hit = workspace:Raycast(hrp.Position, Vector3.new(0, -6, 0), raycastParams)
+        if hit then executeSlamBounce(hrp, hit.Instance) end
+    end)
+end
+
+RunService.RenderStepped:Connect(function(dt)
+    local char = player.Character
+    if not char or not isTargetCharacter() then return end
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not (humanoid and hrp) then return end
+    local model = getPlayerModel()
+    local currentBoost = model and model:GetAttribute("SpeedBoost") or 1
+    local moving = humanoid.MoveDirection.Magnitude > 0.05
+    if moving then currentBoost = math.min(2, currentBoost + 1 * dt)
+    else currentBoost = math.max(4, currentBoost - 2 * dt) end
+    if model then model:SetAttribute("SpeedBoost", currentBoost) end
+    local moveDir = humanoid.MoveDirection
+    if moveDir.Magnitude > 0 then
+        local effectiveSpeed = 16 + (currentBoost - 1) * 2
+        hrp.CFrame = hrp.CFrame + moveDir.Unit * (effectiveSpeed * dt)
+    end
+    updateMovement(char)
+end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed or not isTargetCharacter() then return end
+    if input.KeyCode == Enum.KeyCode.G then
+        reskin.emotePlaying = not reskin.emotePlaying
+        if reskin.emotePlaying then playTrack("shadowpose2") else reskin.currentAnim = nil end
+    elseif input.KeyCode == Enum.KeyCode.Q then
+        if not reskin.isShooting then
+            reskin.isShooting = true; playTrack("Shoot"); task.wait(1); reskin.isShooting = false; reskin.currentAnim = nil
+        end
+    elseif input.KeyCode == Enum.KeyCode.E then
+        if not reskin.isSliding then
+            reskin.isSliding = true; playTrack("Slide"); task.wait(3); reskin.isSliding = false; reskin.currentAnim = nil
+        end
+    elseif input.KeyCode == Enum.KeyCode.R then
+        initiateGroundSlam()
+    end
+end)
+
+-- Hide default character parts 
+task.spawn(function()
+    while task.wait(0.5) do
+        local char = player.Character
+        if not char then continue end
+        
+        local playersFolder = workspace:FindFirstChild("Players")
+        if not playersFolder then continue end
+        
+        local playerFolder = playersFolder:FindFirstChild(player.Name)
+        if not playerFolder then continue end
+        
+        local defaultFolder = playerFolder:FindFirstChild("Default")
+        if not defaultFolder then continue end
+        
+        local waist = defaultFolder:FindFirstChild("Waist")
+        local hrpDefault = defaultFolder:FindFirstChild("HumanoidRootPart")
+        
+        if waist and waist:IsA("BasePart") then
+            waist.Transparency = 1
+        end
+        if hrpDefault and hrpDefault:IsA("BasePart") then
+            hrpDefault.Transparency = 1
+        end
+    end
+end)
+
+RunService.Heartbeat:Connect(function()
+    local char = player.Character
+    if not char then return end
+    
+    -- LMS Detection
+    local soloTheme = game:GetService("ReplicatedStorage"):FindFirstChild("ClientAssets")
+        and game.ReplicatedStorage.ClientAssets:FindFirstChild("Sounds")
+        and game.ReplicatedStorage.ClientAssets.Sounds:FindFirstChild("mus")
+        and game.ReplicatedStorage.ClientAssets.Sounds.mus:FindFirstChild("Game")
+        and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game:FindFirstChild("Round")
+        and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game.Round:FindFirstChild("SoloTheme")
+        and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game.Round.SoloTheme:FindFirstChild("BlazeSolo")
+        
+    if soloTheme and soloTheme.IsPlaying then
+        if not reskin.isInLMS then 
+            reskin.isInLMS = true
+            local ok, objects = pcall(game.GetObjects, game, "rbxassetid://" .. LMS_ASSET_ID)
+            if ok and #objects > 0 then
+                reskin.lmsModel = objects[1]:Clone()
+                reskin.lmsModel.Parent = reskin.model or char
+                task.spawn(function()
+                    while reskin.isInLMS and reskin.lmsModel.Parent do
+                        reskin.lmsModel:SetPrimaryPartCFrame(char.HumanoidRootPart.CFrame * CFrame.new(0, 1.1, 0))
+                        task.wait()
+                    end
+                end)
+            end
+        end
+    else
+        if reskin.isInLMS then
+            reskin.isInLMS = false
+            if reskin.lmsModel then reskin.lmsModel:Destroy(); reskin.lmsModel = nil end
+        end
+    end
+end)
+
+setupAudio()
+if character then setupCharacter(character) end
+player.CharacterAdded:Connect(function(newChar) setupCharacter(newChar) end)
