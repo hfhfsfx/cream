@@ -1,0 +1,400 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+
+local player = Players.LocalPlayer
+
+local reskin = {
+    model = nil,
+    motor = nil,
+    animator = nil,
+    currentAnim = nil,
+    isTarget = false,
+    emotePlaying = false
+}  
+local MODEL_ID = 96128098196085
+
+local anims = {
+    Idle = {id = "rbxassetid://73150637394386", loop = true},
+    Walk = {id = "rbxassetid://134148231157680", loop = true},
+    Run = {id = "rbxassetid://133193881141503", loop = true},
+    Fall = {id = "rbxassetid://67", loop = true},
+    Jump = {id = "rbxassetid://67", loop = false},
+    Emote = {id = "rbxassetid://106297765645167", loop = true} 
+}
+
+local targetCharacters = {"Sonic"}
+
+local ATTRIBUTE_ACCEL_RATE = 0.8
+local ATTRIBUTE_DECEL_RATE = 2.5
+local MAX_BOOST = 0.9
+local MIN_BOOST = 0.2
+local RUN_ANIM_SPEED = 1.1
+local NORMAL_WALKSPEED = 16  
+
+-- Bounce Config
+local SLAM_DOWNWARD_SPEED = -124
+local BASE_BOUNCE = 175
+local FALL_MULTIPLIER = 0.8
+local PLAYER_BOUNCE_BONUS = 20
+local MAX_BOUNCE = 350
+
+local isSlamming = false
+local startSlamY = 0
+local slamConn = nil
+
+local function getPlayerModel()
+    local playersFolder = workspace:FindFirstChild("Players")
+    local model = playersFolder and playersFolder:FindFirstChild(player.Name)
+    return model or player.Character
+end
+
+local function isTargetCharacter()
+    local model = getPlayerModel()
+    if not model then return false end
+    
+    local charAttr = model:GetAttribute("Character") or player:GetAttribute("Character")
+    if not charAttr then return false end
+    
+    local charName = tostring(charAttr)
+    for _, t in ipairs(targetCharacters) do
+        if charName == t then return true end
+    end
+    return false
+end
+
+local function purgeScripts(model)
+    for _, child in ipairs(model:GetDescendants()) do
+        if child:IsA("LocalScript") or child:IsA("Script") then child:Destroy() end
+    end
+end
+
+local function cleanupModel(model)
+    task.wait(1)
+    if not model or not model.Parent then return end
+    local animSaves = model:FindFirstChild("AnimSaves")
+    if animSaves then animSaves:Destroy() end
+    for _, child in ipairs(model:GetDescendants()) do
+        if child:IsA("NumberValue") then child:Destroy() end
+    end
+end   
+
+local function modifyHead()
+    local pm = player.Character
+    if not pm then return end
+    local head = pm:FindFirstChild("Head")
+    if head then
+        head.Transparency = 1
+        head.Size = Vector3.new(0,0,0)
+        if reskin.isTarget and reskin.model and reskin.model.PrimaryPart then
+            head.Parent = reskin.model.PrimaryPart
+        end
+    end
+end
+
+local function clearMeshes(char)
+    if not reskin.isTarget then return end
+    for _, child in ipairs(char:GetDescendants()) do
+        if child:IsA("MeshPart") and child.Name ~= "Head" and child.Name ~= "hed" and (not reskin.model or not child:IsDescendantOf(reskin.model)) then
+            child.Transparency = 1
+        elseif child:IsA("BasePart") and child.Name ~= "HumanoidRootPart" and (not reskin.model or not child:IsDescendantOf(reskin.model)) then
+            child.Transparency = 1
+        end
+    end
+end  
+
+local function setupAnimations()
+    if not reskin.isTarget or not reskin.animator then return end
+    for name, anim in pairs(anims) do
+        if anim.track then pcall(function() anim.track:Stop() end) end
+        local animation = Instance.new("Animation")
+        animation.AnimationId = anim.id
+        local success, track = pcall(function() return reskin.animator:LoadAnimation(animation) end)
+        if success then
+            track.Looped = anim.loop
+            anim.track = track
+        end
+    end
+end
+
+local function playAnimation(name, once)
+    if not reskin.isTarget then return end
+    if reskin.emotePlaying and name ~= "Emote" then return end
+    if reskin.currentAnim == name and not once then return end
+    
+    local current = anims[reskin.currentAnim]
+    if current and current.track and not once then current.track:Stop() end
+    
+    local nextAnim = anims[name]
+    if nextAnim and nextAnim.track then
+        nextAnim.track:Play()
+        if not once then
+            reskin.currentAnim = name
+        end
+    end
+end   
+
+local function loadReskinModel(char)
+    if not reskin.isTarget then
+        if reskin.model then reskin.model:Destroy() end
+        reskin.model = nil
+        return
+    end
+    if reskin.model then return end
+
+    local success, objects = pcall(game.GetObjects, game, "rbxassetid://" .. MODEL_ID)
+    if not success or #objects == 0 then return end
+
+    reskin.model = objects[1]:Clone()
+    reskin.model.Name = "FortuneModel"
+    purgeScripts(reskin.model)
+
+    local humanoid = char:WaitForChild("Humanoid", 5)
+    if not humanoid then return end
+
+    local sourceHumanoid = reskin.model:FindFirstChildOfClass("Humanoid")
+    if sourceHumanoid then
+        local sourceAnimator = sourceHumanoid:FindFirstChildOfClass("Animator")
+        if sourceAnimator then
+            local mainAnimator = humanoid:FindFirstChildOfClass("Animator")
+            if mainAnimator then mainAnimator:Destroy() end
+            sourceAnimator.Parent = humanoid
+            reskin.animator = sourceAnimator
+        end
+        sourceHumanoid:Destroy()
+    end
+
+    for _, part in ipairs(reskin.model:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.Anchored = false
+            part.CanCollide = false
+            part.Massless = true
+        end
+    end
+
+    clearMeshes(char)
+    reskin.model.Parent = char
+
+    local hrp = char:WaitForChild("HumanoidRootPart", 5)
+    local primary = reskin.model.PrimaryPart or reskin.model:FindFirstChild("HumanoidRootPart") or reskin.model:FindFirstChildOfClass("BasePart")
+
+    if hrp and primary then
+        reskin.model:SetPrimaryPartCFrame(hrp.CFrame)
+        local motor = Instance.new("Motor6D")
+        motor.Part0 = hrp
+        motor.Part1 = primary
+        motor.Parent = hrp
+        reskin.motor = motor
+    end
+
+    humanoid.HipHeight = 2.7
+
+    setupAnimations()
+    task.spawn(cleanupModel, reskin.model)
+    modifyHead()
+end    
+
+local function updateMovement(char)
+    if reskin.emotePlaying then return end
+    
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    if not humanoid then return end
+    local state = humanoid:GetState()
+
+    if state == Enum.HumanoidStateType.Jumping then
+        playAnimation("Jump")
+    elseif state == Enum.HumanoidStateType.Freefall then
+        playAnimation("Fall")
+    else
+        local moving = humanoid.MoveDirection.Magnitude > 0.1
+        local model = getPlayerModel()
+        local speedBoost = model and model:GetAttribute("SpeedBoost") or 1
+
+        if moving then
+            if speedBoost >= 2 then
+                playAnimation("Run")
+                local track = anims.Run.track
+                if track then track:AdjustSpeed(RUN_ANIM_SPEED) end
+            else
+                playAnimation("Walk")
+                local track = anims.Walk.track
+                if track then
+                    track:AdjustSpeed(math.clamp(0.6 + (speedBoost - 1) * 0.8, 0.6, 2.0))
+                end
+            end
+        else
+            playAnimation("Idle")
+        end
+    end
+end
+
+local function executeSlamBounce(hrp, hitPart)
+    if slamConn then
+        slamConn:Disconnect()
+        slamConn = nil
+    end
+    local fallDistance = math.max(0, startSlamY - hrp.Position.Y)
+    local totalBounce = BASE_BOUNCE + (fallDistance * FALL_MULTIPLIER)
+
+    local hitModel = hitPart:FindFirstAncestorOfClass("Model")
+    if hitModel and hitModel:FindFirstChildOfClass("Humanoid") and hitModel ~= player.Character then
+        totalBounce = totalBounce + PLAYER_BOUNCE_BONUS
+    end
+    totalBounce = math.min(totalBounce, MAX_BOUNCE)
+
+    hrp.AssemblyLinearVelocity = Vector3.new(
+        hrp.AssemblyLinearVelocity.X,
+        totalBounce,
+        hrp.AssemblyLinearVelocity.Z
+    )
+    task.wait(0.3)
+    isSlamming = false
+end
+
+local function initiateGroundSlam()
+    local char = player.Character
+    local hrp = char and char:FindFirstChild("HumanoidRootPart")
+    if not hrp or isSlamming then return end
+    
+    playAnimation("Jump", true)
+    
+    isSlamming = true
+    startSlamY = hrp.Position.Y
+
+    hrp.AssemblyLinearVelocity = Vector3.new(
+        hrp.AssemblyLinearVelocity.X,
+        SLAM_DOWNWARD_SPEED,
+        hrp.AssemblyLinearVelocity.Z
+    )
+
+    local raycastParams = RaycastParams.new()
+    raycastParams.FilterDescendantsInstances = {char}
+    raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+
+    slamConn = RunService.Heartbeat:Connect(function()
+        if not isSlamming or not hrp.Parent then
+            if slamConn then slamConn:Disconnect() end
+            return
+        end
+        local hit = workspace:Raycast(hrp.Position, Vector3.new(0, -6, 0), raycastParams)
+        if hit then
+            executeSlamBounce(hrp, hit.Instance)
+        end
+    end)
+end
+
+RunService.RenderStepped:Connect(function(dt)
+    local char = player.Character
+    if not char then return end
+
+    local humanoid = char:FindFirstChildOfClass("Humanoid")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not (humanoid and hrp) then return end
+
+    local model = getPlayerModel()
+    local currentBoost = model and model:GetAttribute("SpeedBoost") or 1
+
+    if reskin.isTarget then
+        local moving = humanoid.MoveDirection.Magnitude > 0.05
+
+        if moving then
+            currentBoost = math.min(MAX_BOOST, currentBoost + ATTRIBUTE_ACCEL_RATE * dt)
+        else
+            currentBoost = math.max(MIN_BOOST, currentBoost - ATTRIBUTE_DECEL_RATE * dt)
+        end
+
+        if model then
+            model:SetAttribute("SpeedBoost", currentBoost)
+        end
+
+        local moveDir = humanoid.MoveDirection
+        if moveDir.Magnitude > 0 then
+            local effectiveSpeed = 16 + (currentBoost - 1) * 25
+            local delta = moveDir.Unit * (effectiveSpeed * dt)
+            hrp.CFrame = hrp.CFrame + delta
+        end
+
+        updateMovement(char)
+    else
+        if model then
+            model:SetAttribute("SpeedBoost", 1)
+        end
+    end
+end)
+
+UserInputService.InputBegan:Connect(function(input, processed)
+    if processed then return end
+    if not reskin.isTarget then return end
+    
+    if input.KeyCode == Enum.KeyCode.G then
+        if reskin.emotePlaying then
+            reskin.emotePlaying = false
+            local track = anims.Emote.track
+            if track then track:Stop() end
+            reskin.currentAnim = nil
+        else
+            reskin.emotePlaying = true
+            playAnimation("Emote")
+        end
+    elseif input.KeyCode == Enum.KeyCode.R then
+        initiateGroundSlam()
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if reskin.isTarget and anims.Jump.track then
+        playAnimation("Jump")
+        task.delay(0.1, function()
+            local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+            if hum and hum:GetState() == Enum.HumanoidStateType.Freefall then
+                playAnimation("Fall")
+            end
+        end)
+    end
+end)
+
+player.CharacterAdded:Connect(function(char)
+    char:WaitForChild("HumanoidRootPart")
+    task.wait(0.5)
+    reskin.isTarget = isTargetCharacter()
+    if reskin.isTarget then
+        loadReskinModel(char)
+    end
+end)   
+
+RunService.Heartbeat:Connect(function()
+    local char = player.Character
+    if not char then return end
+
+    local currentTarget = isTargetCharacter()
+    if currentTarget ~= reskin.isTarget then
+        reskin.isTarget = currentTarget
+        if currentTarget then
+            loadReskinModel(char)
+        else
+            if reskin.model then reskin.model:Destroy() end
+            reskin.model = nil
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            if hum then hum.WalkSpeed = NORMAL_WALKSPEED end
+            local model = getPlayerModel()
+            if model then model:SetAttribute("SpeedBoost", 1) end
+        end
+    end
+end)
+
+-- Initial check
+if player.Character then
+    reskin.isTarget = isTargetCharacter()
+    if reskin.isTarget then
+        loadReskinModel(player.Character)
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        if reskin.isTarget then
+            modifyHead()
+        end
+    end
+end)
