@@ -1,0 +1,1083 @@
+local ANIMATIONS = {
+	Idle = {id = "rbxassetid://120101636793898", track = nil, shouldLoop = true},
+	Walk = {id = "rbxassetid://91043029480065", track = nil, shouldLoop = true},
+	Run = {id = "rbxassetid://139348920670961", track = nil, shouldLoop = true},
+	SuperRun = {id = "rbxassetid://139348920670961", track = nil, shouldLoop = true},
+	Jump = {id = "rbxassetid://139272524520189", track = nil, shouldLoop = false},
+	Fall = {id = "rbxassetid://139272524520189", track = nil, shouldLoop = true},
+	PeelCharge = {id = "rbxassetid://95970005202318", track = nil, shouldLoop = true}
+}
+
+local function loadAsset(id)
+	local ok, objects = pcall(game.GetObjects, game, "rbxassetid://" .. id)
+	if not ok or not objects or #objects == 0 then return nil end
+	return objects[1]:Clone()
+end
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local workspace = Workspace
+
+local highlightEnabled = false
+local highlightCooldown = false
+local HIGHLIGHT_COOLDOWN_TIME = 12
+local HIGHLIGHT_DURATION = 3
+local activeHighlights = {}
+local activeBillboards = {}
+local ADDITIONAL_ASSET_ID = 73750640215993
+
+local indicatorFrame = nil
+local customButton = nil
+
+local player = Players.LocalPlayer
+local character = player.Character or player.CharacterAdded:Wait()
+local humanoid = character:WaitForChild("Humanoid")
+local humanoidRootPart = character:WaitForChild("HumanoidRootPart")
+
+local isScriptActive = false
+local animationConnections = {}
+local meshReplacementConnection = nil
+
+local SPINDASH_ASSET_ID = 95339729195359
+local ASSET_ID = 88019252119272
+local CUSTOM_BUTTON_ASSET_ID = 82298439606951
+
+local currentSpindashModel = nil
+local spindashSpinConnection = nil
+local spindashSpeedBoostConnection = nil
+local isSpindashActive = false
+local spindashSpeedBoost = 1
+local spindashTargetSpeed = 1
+local SPINDASH_BASELINE = 0.1
+local SPINDASH_MAX = 1.5
+local SPINDASH_RAMP_TIME = 1
+local spindashSpeedRate = (SPINDASH_MAX - SPINDASH_BASELINE) / SPINDASH_RAMP_TIME
+
+local isPeelOutActive = false
+local isHoldingPeelOut = false
+local isPeelOutReleasing = false
+local isDropDashActive = false
+local lastImageRectOffset = Vector2.new(0, 0)
+local dropDashCheckConnection = nil
+local isHoldingInput = false
+
+-- ─── INPUT ────────────────────────────────────────────────────────────────────
+
+local function onInputBegan(input, gp)
+	if gp then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		isHoldingInput = true
+		if isPeelOutActive then isHoldingPeelOut = true end
+	end
+end
+
+local function onInputEnded(input, gp)
+	if gp then return end
+	if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+		isHoldingInput = false
+		isHoldingPeelOut = false
+	end
+end
+
+UserInputService.InputBegan:Connect(onInputBegan)
+UserInputService.InputEnded:Connect(onInputEnded)
+
+-- ─── SPEED BOOST ──────────────────────────────────────────────────────────────
+
+local function setCharacterSpeedBoost(value)
+	if character and character.Parent then
+		character:SetAttribute("SpeedBoost", value)
+	end
+end
+
+local function stopSpindashSpeedBoost()
+	isSpindashActive = false
+	if spindashSpeedBoostConnection then
+		spindashSpeedBoostConnection:Disconnect()
+		spindashSpeedBoostConnection = nil
+	end
+	setCharacterSpeedBoost(1)
+end
+
+local function startSpindashSpeedBoost()
+	if spindashSpeedBoostConnection then return end
+	isSpindashActive = true
+	spindashSpeedBoost = SPINDASH_BASELINE
+	spindashTargetSpeed = SPINDASH_BASELINE
+	setCharacterSpeedBoost(spindashSpeedBoost)
+	spindashSpeedBoostConnection = RunService.Heartbeat:Connect(function(delta)
+		if not isSpindashActive then
+			if spindashSpeedBoostConnection then
+				spindashSpeedBoostConnection:Disconnect()
+				spindashSpeedBoostConnection = nil
+			end
+			return
+		end
+		if isPeelOutActive then
+			stopSpindashSpeedBoost()
+			return
+		end
+		local holding = isHoldingInput or UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+		if holding then
+			spindashTargetSpeed = SPINDASH_MAX
+		else
+			spindashTargetSpeed = SPINDASH_BASELINE
+		end
+		if spindashSpeedBoost < spindashTargetSpeed then
+			spindashSpeedBoost = math.min(spindashSpeedBoost + (spindashSpeedRate * delta), spindashTargetSpeed)
+		elseif spindashSpeedBoost > spindashTargetSpeed then
+			spindashSpeedBoost = math.max(spindashSpeedBoost - (spindashSpeedRate * delta), spindashTargetSpeed)
+		end
+		if not isPeelOutActive then
+			setCharacterSpeedBoost(spindashSpeedBoost)
+		end
+	end)
+end
+
+-- ─── SPINDASH FOLLOW  ─────────────────────────
+
+local function stopSpindashFollow()
+	if spindashSpinConnection then
+		spindashSpinConnection:Disconnect()
+		spindashSpinConnection = nil
+	end
+	if currentSpindashModel then
+		currentSpindashModel:Destroy()
+		currentSpindashModel = nil
+	end
+	local playersFolder = workspace:FindFirstChild("Players")
+	if playersFolder then
+		local playerFolder = playersFolder:FindFirstChild(player.Name)
+		if playerFolder then
+			local spindashFolder = playerFolder:FindFirstChild("Spindash")
+			if spindashFolder then
+				local spindashPart = spindashFolder:FindFirstChild("Spindash")
+				if spindashPart then spindashPart.Transparency = 0 end
+			end
+		end
+	end
+	stopSpindashSpeedBoost()
+end
+
+local function startSpindashFollow(spindashPart)
+	if spindashSpinConnection then spindashSpinConnection:Disconnect() end
+	spindashSpinConnection = RunService.Heartbeat:Connect(function()
+		if not currentSpindashModel or not spindashPart or not spindashPart.Parent then
+			stopSpindashFollow()
+			return
+		end
+		local targetCFrame = spindashPart.CFrame
+		if currentSpindashModel:IsA("BasePart") then
+			currentSpindashModel.CFrame = targetCFrame
+		else
+			currentSpindashModel:PivotTo(targetCFrame)
+		end
+	end)
+end
+
+local function replaceSpindashMesh()
+	local playersFolder = workspace:FindFirstChild("Players")
+	if not playersFolder then return end
+	local playerFolder = playersFolder:FindFirstChild(player.Name)
+	if not playerFolder then return end
+	local spindashFolder = playerFolder:FindFirstChild("Spindash")
+	if not spindashFolder then return end
+	local spindashPart = spindashFolder:FindFirstChild("Spindash")
+	if spindashPart and spindashPart:IsA("BasePart") and not currentSpindashModel then
+		local ok, objects = pcall(game.GetObjects, game, "rbxassetid://" .. SPINDASH_ASSET_ID)
+		if ok and objects and #objects > 0 then
+			local newMesh = objects[1]:Clone()
+
+			for _, part in ipairs(newMesh:GetDescendants()) do
+				if part:IsA("BasePart") then
+					part.CanCollide = false
+					part.Anchored = false
+					part.Massless = true
+				end
+			end
+			newMesh.Parent = spindashPart.Parent
+			currentSpindashModel = newMesh
+			spindashPart.Transparency = 1
+			for _, effect in ipairs(spindashPart:GetDescendants()) do
+				if effect:IsA("BasePart") then
+					effect.Transparency = 1
+				elseif effect:IsA("PointLight") or effect:IsA("SpotLight") or effect:IsA("SurfaceLight") then
+					effect.Enabled = false
+				elseif effect:IsA("ParticleEmitter") or effect:IsA("Trail") or effect:IsA("Beam") then
+					effect.Enabled = false
+				end
+			end
+			startSpindashFollow(spindashPart)
+			startSpindashSpeedBoost()
+		end
+	end
+end
+
+local function monitorSpindashMesh()
+	local function checkAndReplace()
+		if isScriptActive then replaceSpindashMesh() end
+	end
+	checkAndReplace()
+	local playersFolder = workspace:FindFirstChild("Players")
+	if playersFolder then
+		local playerFolder = playersFolder:FindFirstChild(player.Name)
+		if playerFolder then
+			local spindashFolder = playerFolder:FindFirstChild("Spindash")
+			if spindashFolder then
+				spindashFolder.DescendantAdded:Connect(function(descendant)
+					if descendant.Name == "Spindash" and descendant:IsA("BasePart") and not currentSpindashModel then
+						checkAndReplace()
+					end
+				end)
+				spindashFolder.DescendantRemoving:Connect(function(descendant)
+					if descendant.Name == "Spindash" and descendant:IsA("BasePart") then
+						if not spindashFolder:FindFirstChild("Spindash") then
+							stopSpindashFollow()
+						end
+					end
+				end)
+			else
+				playerFolder.ChildAdded:Connect(function(child)
+					if child.Name == "Spindash" then
+						child.DescendantAdded:Connect(function(descendant)
+							if descendant.Name == "Spindash" and descendant:IsA("BasePart") and not currentSpindashModel then
+								checkAndReplace()
+							end
+						end)
+					end
+				end)
+			end
+		else
+			playersFolder.ChildAdded:Connect(function(child)
+				if child.Name == player.Name then
+					child.ChildAdded:Connect(function(spindashChild)
+						if spindashChild.Name == "Spindash" then
+							spindashChild.DescendantAdded:Connect(function(descendant)
+								if descendant.Name == "Spindash" and descendant:IsA("BasePart") and not currentSpindashModel then
+									checkAndReplace()
+								end
+							end)
+						end
+					end)
+				end
+			end)
+		end
+	end
+	if meshReplacementConnection then
+		meshReplacementConnection:Disconnect()
+		meshReplacementConnection = nil
+	end
+	meshReplacementConnection = RunService.Heartbeat:Connect(function()
+		if isScriptActive and tick() % 0.5 < 0.1 then
+			checkAndReplace()
+		end
+	end)
+end
+
+-- ─── FREEZE / UNFREEZE ────────────────────────────────────────────────────────
+
+local function freezePlayer()
+	setCharacterSpeedBoost(0)
+	humanoid.WalkSpeed = 0
+end
+
+local function unfreezePlayer()
+	humanoid.WalkSpeed = 16
+end
+
+-- ─── PEEL OUT stuff 2x ──────────────────────────────────────────────
+
+local stopPeelOut = nil
+local monitorPeelOutSounds = nil
+local function stopPeelOutSpeedBoost() end
+local function startPeelOutSpeedBoost() end
+
+-- ─── DROP DASH DETECTION ──────────────────────────────────────────────────────
+
+local function detectDropDash()
+	local playerGui = player:WaitForChild("PlayerGui", 5)
+	if not playerGui then return end
+	local roundGui = playerGui:WaitForChild("Round", 5)
+	if not roundGui then return end
+	local gameGui = roundGui:WaitForChild("Game", 5)
+	if not gameGui then return end
+	local abilityGui = gameGui:WaitForChild("Ability", 5)
+	if not abilityGui then return end
+	local barGui = abilityGui:WaitForChild("Bar", 5)
+	if not barGui then return end
+	local ab1Gui = barGui:WaitForChild("AB1", 5)
+	if not ab1Gui then return end
+	local imgGui = ab1Gui:WaitForChild("iMG", 5)
+	if not imgGui then return end
+	dropDashCheckConnection = RunService.Heartbeat:Connect(function()
+		if imgGui and imgGui.ImageRectOffset then
+			local currentOffset = imgGui.ImageRectOffset
+			if currentOffset ~= lastImageRectOffset and currentOffset ~= Vector2.new(0, 0) then
+				isDropDashActive = true
+				if isPeelOutActive and stopPeelOut then stopPeelOut() end
+			elseif currentOffset == Vector2.new(0, 0) then
+				isDropDashActive = false
+			end
+			lastImageRectOffset = currentOffset
+		end
+	end)
+end
+
+-- ─── PLAYER FRAME REPLACEMENT ─────────────────────────────────────────────────
+
+local function replacePlayerFrame()
+	local gui = player:WaitForChild("PlayerGui")
+	local round = gui:WaitForChild("Round")
+	local gameGui = round:WaitForChild("Game")
+	local teams = gameGui:WaitForChild("Teams")
+	local function apply(frame)
+		local container = frame:FindFirstChild("Character")
+		if not container then return end
+		container:ClearAllChildren()
+		local icon = Instance.new("ImageLabel")
+		icon.Image = "rbxassetid://85359035102489"
+		icon.Size = UDim2.new(1.2, 0, 1.2, 0)
+		icon.Position = UDim2.new(0.5, 0, 0.3, 0)
+		icon.AnchorPoint = Vector2.new(0.5, 0.5)
+		icon.BackgroundTransparency = 1
+		icon.ScaleType = Enum.ScaleType.Fit
+		icon.Parent = container
+	end
+	task.spawn(function()
+		while player.Parent do
+			task.wait(1)
+			local f = teams:FindFirstChild(player.Name) or teams:FindFirstChild(player.DisplayName)
+			if f and f:FindFirstChild("Frame") then apply(f.Frame) end
+		end
+	end)
+end
+
+-- ─── VIEWPORT ─────────────────────────────────────────────────────────────────
+
+local function setupSonicViewport()
+	local ok, viewportFrame = pcall(function()
+		return player.PlayerGui
+			:WaitForChild("Round", 30)
+			:WaitForChild("Game", 30)
+			:WaitForChild("SurvivorHP", 30)
+			:WaitForChild("ViewportFrame", 30)
+	end)
+	if not ok or not viewportFrame then return end
+	local viewportModel = viewportFrame
+		:WaitForChild("WorldModel", 30)
+		:WaitForChild("Default", 30)
+	local assetId = "88019252119272"
+	local function replaceViewportModel()
+		local ok2, objects = pcall(game.GetObjects, game, "rbxassetid://" .. assetId)
+		if not ok2 or #objects == 0 then return end
+		local newModel = objects[1]:Clone()
+		for _, part in ipairs(viewportModel:GetDescendants()) do
+			if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+				part.Transparency = 1
+			end
+		end
+		newModel.Parent = viewportModel
+		local newHumanoid = newModel:FindFirstChildOfClass("Humanoid")
+		if newHumanoid then newHumanoid:Destroy() end
+		local viewportRootPart = viewportModel:FindFirstChild("HumanoidRootPart")
+		if viewportRootPart then
+			newModel:PivotTo(viewportRootPart.CFrame * CFrame.new(0, 0, 0) * CFrame.Angles(math.rad(-175), math.rad(35), math.rad(180)))
+			local primaryPart = newModel.PrimaryPart or newModel:FindFirstChildWhichIsA("BasePart")
+			if primaryPart then
+				local weld = Instance.new("WeldConstraint")
+				weld.Part0 = viewportRootPart
+				weld.Part1 = primaryPart
+				weld.Parent = viewportRootPart
+			end
+		end
+	end
+	replaceViewportModel()
+	local viewportHumanoid = viewportModel:FindFirstChild("Humanoid")
+	local currentViewportAnimation = nil
+	local viewportAnimations = {
+		Idle = {id = "rbxassetid://110780885330379", track = nil, shouldLoop = true},
+		Walk = {id = "rbxassetid://107677322186127", track = nil, shouldLoop = true},
+		Run = {id = "rbxassetid://106255779252375", track = nil, shouldLoop = true},
+		SuperRun = {id = "rbxassetid://106255779252375", track = nil, shouldLoop = true},
+		Jump = {id = "rbxassetid://130471055694932", track = nil, shouldLoop = false},
+		Fall = {id = "rbxassetid://93377527148920", track = nil, shouldLoop = true}
+	}
+	local function loadViewportAnimation(animName)
+		local animData = viewportAnimations[animName]
+		if not animData or not viewportHumanoid then return nil end
+		local animation = Instance.new("Animation")
+		animation.AnimationId = animData.id
+		local track = viewportHumanoid:LoadAnimation(animation)
+		track.Looped = animData.shouldLoop
+		animData.track = track
+		return track
+	end
+	local function playViewportAnimation(animName)
+		if not viewportHumanoid then return end
+		for _, animData in pairs(viewportAnimations) do
+			if animData.track and animData.track.IsPlaying then animData.track:Stop() end
+		end
+		local animData = viewportAnimations[animName]
+		if animData then
+			if not animData.track then loadViewportAnimation(animName) end
+			if animData.track then animData.track:Play() end
+		end
+	end
+	local lastViewportUpdate = 0
+	local viewportUpdateInterval = 0.1
+	local function updateViewportAnimations()
+		local currentTime = tick()
+		if currentTime - lastViewportUpdate < viewportUpdateInterval then return end
+		lastViewportUpdate = currentTime
+		local newAnimation = "Idle"
+		if viewportHumanoid then
+			if viewportHumanoid.MoveDirection.Magnitude > 0.1 then
+				if viewportHumanoid:GetState() == Enum.HumanoidStateType.Running then
+					if viewportHumanoid.WalkSpeed > 18 then
+						newAnimation = "Run"
+					else
+						newAnimation = "Walk"
+					end
+				end
+			else
+				local state = viewportHumanoid:GetState()
+				if state == Enum.HumanoidStateType.Jumping then
+					newAnimation = "Jump"
+				elseif state == Enum.HumanoidStateType.Freefall then
+					newAnimation = "Fall"
+				else
+					newAnimation = "Idle"
+				end
+			end
+		end
+		if newAnimation ~= currentViewportAnimation then
+			playViewportAnimation(newAnimation)
+			currentViewportAnimation = newAnimation
+		end
+	end
+	RunService.Heartbeat:Connect(updateViewportAnimations)
+	local viewportModelDescendantConnection = nil
+	viewportModelDescendantConnection = viewportModel.DescendantAdded:Connect(function()
+		if viewportModelDescendantConnection then
+			viewportModelDescendantConnection:Disconnect()
+			viewportModelDescendantConnection = nil
+		end
+		task.spawn(function()
+			task.wait(0.5)
+			replaceViewportModel()
+		end)
+	end)
+end
+
+-- ─── MUSIC ────────────────────────────────────────────────────────────────────
+
+local function loadCustomAsset(url, filename)
+	if not isfile(filename) then
+		writefile(filename, game:HttpGet(url))
+	end
+	return getcustomasset(filename)
+end
+
+local DEFAULT_MUSIC = loadCustomAsset(
+	"https://raw.githubusercontent.com/makinmaking/NOMOREGAMES/main/NO%20MORE%20GAMES%20-%20Sonic.exe_%20OUTCOME%20MEMORIES%20UST%20(Super%20Sonic%20THEME).mp3",
+	"default.mp3"
+)
+
+local function setupSonicMusic()
+	if not isScriptActive then return end
+	local theme = game:GetService("ReplicatedStorage")
+		:FindFirstChild("ClientAssets")
+		and game.ReplicatedStorage.ClientAssets:FindFirstChild("Sounds")
+		and game.ReplicatedStorage.ClientAssets.Sounds:FindFirstChild("mus")
+		and game.ReplicatedStorage.ClientAssets.Sounds.mus:FindFirstChild("Game")
+		and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game:FindFirstChild("Round")
+		and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game.Round:FindFirstChild("SoloTheme")
+		and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game.Round.SoloTheme:FindFirstChild("FUckSolo")
+	if theme then
+		theme.Looped = true
+		theme.Volume = 2
+		theme.SoundId = DEFAULT_MUSIC
+	end
+end
+
+-- ─── PLAYER MODEL HELPERS ─────────────────────────────────────────────────────
+
+local playerModelCache = nil
+local isCurrentlySonic = false
+local playersFolderCache = nil
+
+local function getPlayersFolder()
+	if not playersFolderCache or not playersFolderCache.Parent then
+		playersFolderCache = workspace:FindFirstChild("Players")
+	end
+	return playersFolderCache
+end
+
+local function getPlayerModel()
+	if not playerModelCache or not playerModelCache.Parent then
+		local playersFolder = getPlayersFolder()
+		if playersFolder then
+			playerModelCache = playersFolder:FindFirstChild(player.Name)
+		end
+	end
+	return playerModelCache
+end
+
+local function isLastLife()
+	local model = getPlayerModel()
+	return model and model:GetAttribute("LastLife") == true
+end
+
+-- ─── SETUP CHARACTER (if you see ts you a femboy) ────
+
+local function setupCharacter(char)
+	if not isScriptActive then return end
+	for _, v in ipairs(char:GetDescendants()) do
+		if v:IsA("BasePart") then v.Transparency = 1 end
+	end
+	local playersFolder = workspace:FindFirstChild("Players")
+	local oldVisual = playersFolder and playersFolder:FindFirstChild(player.Name)
+	if oldVisual then
+		for _, v in ipairs(oldVisual:GetDescendants()) do
+			if v:IsA("BasePart") then v.Transparency = 1 end
+		end
+	end
+	local mdl = loadAsset(ASSET_ID)
+	if not mdl then return end
+	if oldVisual then mdl.Parent = oldVisual else mdl.Parent = char end
+
+	task.wait(0.5)
+
+	local lastLifeActive = isLastLife()
+	local brokenFolder = mdl:FindFirstChild("Broken")
+	local circularFolder = mdl:FindFirstChild("Circular")
+	if lastLifeActive then
+		if brokenFolder then
+			for _, part in ipairs(brokenFolder:GetDescendants()) do
+				if part:IsA("BasePart") then part.Transparency = 0 end
+			end
+		end
+		if circularFolder then
+			for _, part in ipairs(circularFolder:GetDescendants()) do
+				if part:IsA("BasePart") then part.Transparency = 1 end
+			end
+		end
+	end
+
+	local hrp = char:FindFirstChild("HumanoidRootPart")
+	local newHrp = mdl:FindFirstChild("HumanoidRootPart")
+	if not hrp or not newHrp then mdl:Destroy() return end
+
+	newHrp.Anchored = true
+	newHrp.Transparency = 1
+
+	local existingHum = mdl:FindFirstChildOfClass("Humanoid")
+	if existingHum then existingHum:Destroy() end
+	local existingAnim = mdl:FindFirstChildOfClass("Animator")
+	if existingAnim then existingAnim:Destroy() end
+
+	for _, v in ipairs(mdl:GetDescendants()) do
+		if v:IsA("BasePart") then v.CanCollide = false end
+	end
+
+	newHrp.CFrame = hrp.CFrame
+	task.wait(0.1)
+	newHrp.Transparency = 1
+
+	local syncConn
+	syncConn = RunService.Stepped:Connect(function()
+		if not char.Parent or not hrp.Parent or not newHrp.Parent then
+			if syncConn then syncConn:Disconnect() end
+			return
+		end
+		newHrp.CFrame = hrp.CFrame
+	end)
+
+	local animateScript = char:FindFirstChild("Animate")
+	if animateScript then animateScript.Disabled = true end
+
+	task.spawn(function()
+		while char and char.Parent do
+			local llActive = isLastLife()
+			local b = mdl:FindFirstChild("Broken")
+			local c = mdl:FindFirstChild("Circular")
+			if llActive then
+				if b then
+					for _, part in ipairs(b:GetDescendants()) do
+						if part:IsA("BasePart") then part.Transparency = 0 end
+					end
+				end
+				if c then
+					for _, part in ipairs(c:GetDescendants()) do
+						if part:IsA("BasePart") then part.Transparency = 1 end
+					end
+				end
+			else
+				if b then
+					for _, part in ipairs(b:GetDescendants()) do
+						if part:IsA("BasePart") then part.Transparency = 1 end
+					end
+				end
+				if c then
+					for _, part in ipairs(c:GetDescendants()) do
+						if part:IsA("BasePart") then part.Transparency = 0 end
+					end
+				end
+			end
+			task.wait(0.5)
+		end
+	end)
+end
+
+-- ─── HIGHLIGHT ────────────────────────────────────────────────────────────────
+
+local function highlightPlayers(enable)
+	if enable then
+		for _, hl in ipairs(activeHighlights) do if hl and hl.Parent then hl:Destroy() end end
+		for _, b in ipairs(activeBillboards) do if b and b.Parent then b:Destroy() end end
+		activeHighlights = {}
+		activeBillboards = {}
+		for _, p in ipairs(Players:GetPlayers()) do
+			if p ~= player and p.Character and p.Character:FindFirstChild("HumanoidRootPart") then
+				local hl = Instance.new("Highlight")
+				hl.FillColor = Color3.fromRGB(255, 0, 0)
+				hl.FillTransparency = 0.7
+				hl.OutlineTransparency = 0.5
+				hl.OutlineColor = Color3.fromRGB(255, 100, 100)
+				hl.Parent = p.Character
+				table.insert(activeHighlights, hl)
+				local success, billboards = pcall(function()
+					return game:GetObjects("rbxassetid://" .. ADDITIONAL_ASSET_ID)
+				end)
+				if success and #billboards > 0 then
+					local billboard = billboards[1]:Clone()
+					billboard.Parent = p.Character.HumanoidRootPart
+					table.insert(activeBillboards, billboard)
+				end
+			end
+		end
+	else
+		for _, hl in ipairs(activeHighlights) do if hl and hl.Parent then hl:Destroy() end end
+		for _, b in ipairs(activeBillboards) do if b and b.Parent then b:Destroy() end end
+		activeHighlights = {}
+		activeBillboards = {}
+	end
+end
+
+local function activateIndicator()
+	if highlightCooldown then return end
+	highlightCooldown = true
+	highlightEnabled = true
+	highlightPlayers(true)
+	task.delay(HIGHLIGHT_DURATION, function()
+		highlightPlayers(false)
+		highlightEnabled = false
+	end)
+	task.delay(HIGHLIGHT_COOLDOWN_TIME, function()
+		highlightCooldown = false
+	end)
+end
+
+-- ─── CUSTOM BUTTON ────────────────────────────────────────────────────────────
+
+local function setupCustomButton()
+	if indicatorFrame then indicatorFrame:Destroy() end
+	local isMobile = UserInputService.TouchEnabled
+	indicatorFrame = Instance.new("Frame")
+	indicatorFrame.Name = "IndicatorFrame"
+	indicatorFrame.BackgroundTransparency = 1
+	local barGui = player:WaitForChild("PlayerGui")
+		:WaitForChild("Round", 5)
+		:WaitForChild("Game", 5)
+		:WaitForChild("Ability", 5)
+		:WaitForChild("Bar", 5)
+	if not barGui then return end
+	indicatorFrame.Parent = barGui
+	if isMobile then
+		indicatorFrame.Size = UDim2.new(0, 72, 0, 96)
+		indicatorFrame.Position = UDim2.new(0, -80, 0, 0)
+	else
+		indicatorFrame.Size = UDim2.new(0, 500, 0, 500)
+		indicatorFrame.Position = UDim2.new(0, 1734, 0, 848)
+	end
+	local newButton = Instance.new("ImageButton")
+	newButton.Name = "IndicatorButton"
+	newButton.Size = UDim2.new(0, 150, 0, 150)
+	newButton.Position = UDim2.new(0, 360, 0, 160)
+	newButton.BackgroundTransparency = 1
+	newButton.Image = "rbxassetid://" .. CUSTOM_BUTTON_ASSET_ID
+	newButton.ScaleType = Enum.ScaleType.Fit
+	newButton.Parent = indicatorFrame
+	local cdLbl = Instance.new("TextLabel")
+	cdLbl.Name = "CooldownLabel"
+	cdLbl.Size = UDim2.new(1, 0, 1, 0)
+	cdLbl.BackgroundTransparency = 1
+	cdLbl.Text = ""
+	cdLbl.TextColor3 = Color3.fromRGB(255, 60, 60)
+	cdLbl.Font = Enum.Font.GothamBold
+	cdLbl.TextScaled = true
+	cdLbl.Parent = newButton
+	UserInputService.InputBegan:Connect(function(input, gp)
+		if gp then return end
+		if input.KeyCode == Enum.KeyCode.Y then activateIndicator() end
+	end)
+	newButton.Activated:Connect(function() activateIndicator() end)
+	customButton = newButton
+end
+
+local function cleanupCustomButton()
+	if indicatorFrame then
+		indicatorFrame:Destroy()
+		indicatorFrame = nil
+	end
+	customButton = nil
+end
+
+-- ─── ANIMATIONS ───────────────────────────────────────────────────────────────
+
+local currentAnimation = nil
+local animationsToDisable = {
+	"rbxassetid://106608035337434343447",
+	"rbxassetid://9191426583290243434",
+	"rbxassetid://1381145986434514343434",
+	"rbxassetid://12355823787878779758443434",
+	"rbxassetid://12830070429117134343434",
+	"rbxassetid://8308909881303234343434",
+	"rbxassetid://1246987295976683434343343",
+	"rbxassetid://7622317178271243434343434"
+}
+local jumpStartTime = 0
+local jumpAnimationDuration = 0.6
+local runStartTime = 0
+local isRunning = false
+local speedBoostRate = (4 - 1) / 1.25
+local lastWalkSpeed = 16
+local speedChangeThreshold = 2
+local isSpeedBoostActive = false
+local lastSpeedCheckTime = 0
+local speedCheckInterval = 0.1
+
+local function loadAnimation(animName)
+	local animData = ANIMATIONS[animName]
+	if not animData then return nil end
+	local animation = Instance.new("Animation")
+	animation.AnimationId = animData.id
+	local track = humanoid:LoadAnimation(animation)
+	track.Looped = animData.shouldLoop
+	animData.track = track
+	return track
+end
+
+local function playAnimation(animName)
+	for _, animData in pairs(ANIMATIONS) do
+		if animData.track and animData.track.IsPlaying then animData.track:Stop() end
+	end
+	local animData = ANIMATIONS[animName]
+	if animData then
+		if not animData.track then loadAnimation(animName) end
+		if animData.track then
+			animData.track:Play()
+			if animName == "SuperRun" then animData.track:AdjustSpeed(5) end
+		end
+	end
+end
+
+local function updateAnimations()
+	if not isScriptActive then return end
+	if isPeelOutActive then
+		character:SetAttribute("SpeedBoost", 1.1)
+		isSpeedBoostActive = false
+		isRunning = false
+		stopSpindashSpeedBoost()
+		return
+	end
+	if isSpindashActive then return end
+	if not isSpindashActive and not isPeelOutActive and not isPeelOutReleasing then
+		local currentTime = tick()
+		if currentTime - lastSpeedCheckTime >= speedCheckInterval then
+			lastSpeedCheckTime = currentTime
+			local currentWalkSpeed = humanoid.WalkSpeed
+			local speedChange = currentWalkSpeed - lastWalkSpeed
+			if speedChange > speedChangeThreshold and currentWalkSpeed > 16 and humanoid.MoveDirection.Magnitude > 0.1 then
+				if not isRunning then
+					isRunning = true
+					runStartTime = tick()
+				end
+				isSpeedBoostActive = true
+			elseif speedChange < -speedChangeThreshold or (currentWalkSpeed <= 16 and isSpeedBoostActive) then
+				if isRunning then isRunning = false end
+				isSpeedBoostActive = false
+				character:SetAttribute("SpeedBoost", 1)
+			end
+			lastWalkSpeed = currentWalkSpeed
+		end
+	end
+	local state = humanoid:GetState()
+	local newAnimation = nil
+	if state == Enum.HumanoidStateType.Jumping then
+		if currentAnimation ~= "Jump" then jumpStartTime = tick() end
+		newAnimation = "Jump"
+	elseif state == Enum.HumanoidStateType.Freefall then
+		if tick() - jumpStartTime > jumpAnimationDuration then
+			newAnimation = "Fall"
+		else
+			newAnimation = "Jump"
+		end
+	elseif humanoid.MoveDirection.Magnitude > 0.1 then
+		if humanoid.WalkSpeed > 16 then
+			newAnimation = "Run"
+		else
+			newAnimation = "Walk"
+		end
+	else
+		newAnimation = "Idle"
+	end
+	if not isPeelOutActive and not isSpindashActive then
+		local currentSpeedBoost = character:GetAttribute("SpeedBoost") or 1
+		if currentSpeedBoost >= 2.5 and isSpeedBoostActive and humanoid.MoveDirection.Magnitude > 0.1 and humanoid.WalkSpeed > 16 and state ~= Enum.HumanoidStateType.Jumping and state ~= Enum.HumanoidStateType.Freefall then
+			newAnimation = "SuperRun"
+		end
+		if isSpeedBoostActive and isRunning then
+			local runDuration = tick() - runStartTime
+			local newSpeedBoost = math.min(1 + (runDuration * speedBoostRate), 3)
+			local currentBoost = character:GetAttribute("SpeedBoost")
+			if currentBoost ~= nil then
+				character:SetAttribute("SpeedBoost", newSpeedBoost)
+			end
+		end
+	end
+	if newAnimation and newAnimation ~= currentAnimation then
+		playAnimation(newAnimation)
+		currentAnimation = newAnimation
+	end
+end
+
+local function disableAnimations()
+	if not isScriptActive then return end
+	local animator = humanoid:FindFirstChildOfClass("Animator")
+	if not animator then return end
+	for _, track in ipairs(humanoid:GetPlayingAnimationTracks()) do
+		for _, animId in ipairs(animationsToDisable) do
+			if track.Animation and track.Animation.AnimationId == animId then
+				track:Stop()
+				break
+			end
+		end
+	end
+end
+
+-- ─── PEEL OUT STUFF ──────────────────────────────────────────────────
+
+stopPeelOut = function()
+	isPeelOutActive = false
+	isHoldingPeelOut = false
+	isPeelOutReleasing = true
+	unfreezePlayer()
+	stopPeelOutSpeedBoost()
+	isRunning = false
+	isSpeedBoostActive = false
+	runStartTime = tick()
+	character:SetAttribute("SpeedBoost", 1.1)
+	if ANIMATIONS.PeelCharge.track and ANIMATIONS.PeelCharge.track.IsPlaying then
+		ANIMATIONS.PeelCharge.track:Stop()
+	end
+	task.spawn(function()
+		task.wait(0.5)
+		isPeelOutReleasing = false
+	end)
+end
+
+monitorPeelOutSounds = function()
+	local function checkForSounds()
+		if not isScriptActive or not character or not character.Parent then return end
+		local peelChargeSound = humanoidRootPart:FindFirstChild("PeelCharge")
+		if peelChargeSound and peelChargeSound:IsA("Sound") and not isPeelOutActive and not isDropDashActive then
+			isPeelOutActive = true
+			freezePlayer()
+			playAnimation("PeelCharge")
+			currentAnimation = "PeelCharge"
+			startPeelOutSpeedBoost()
+		end
+		local peelReleaseSound = humanoidRootPart:FindFirstChild("PeelRelease")
+		if peelReleaseSound and peelReleaseSound:IsA("Sound") and isPeelOutActive then
+			stopPeelOut()
+		end
+		if isPeelOutActive and not peelChargeSound and not peelReleaseSound then
+			stopPeelOut()
+		end
+	end
+	humanoidRootPart.ChildAdded:Connect(function(child)
+		if child.Name == "PeelCharge" or child.Name == "PeelRelease" then
+			task.wait(0.1)
+			checkForSounds()
+		end
+	end)
+	humanoidRootPart.ChildRemoved:Connect(function(child)
+		if child.Name == "PeelCharge" or child.Name == "PeelRelease" then
+			task.wait(0.1)
+			checkForSounds()
+		end
+	end)
+	RunService.Heartbeat:Connect(function()
+		if tick() % 0.2 < 0.1 then checkForSounds() end
+	end)
+	checkForSounds()
+end
+
+-- ─── START / STOP ─────────────────────────────────────────────────────────────
+
+local function showWaitingNotification()
+	local StarterGui = game:GetService("StarterGui")
+	StarterGui:SetCore("SendNotification", {
+		Title = "hey im old";
+		Text = "made by cream.lms maybe hehe";
+		Duration = 20;
+	})
+end
+
+local function startScript()
+	if isScriptActive then return end
+	task.wait(3)
+	isScriptActive = true
+	task.spawn(setupSonicViewport)
+	setupSonicMusic()
+	monitorPeelOutSounds()
+	detectDropDash()
+	replacePlayerFrame()
+	if character then setupCharacter(character) end
+	setupCustomButton()
+end
+
+local function stopScript()
+	if not isScriptActive then return end
+	isScriptActive = false
+	cleanupCustomButton()
+	showWaitingNotification()
+	for _, animData in pairs(ANIMATIONS) do
+		if animData.track and animData.track.IsPlaying then animData.track:Stop() end
+	end
+	stopSpindashFollow()
+	if stopPeelOut then stopPeelOut() end
+	if dropDashCheckConnection then
+		dropDashCheckConnection:Disconnect()
+		dropDashCheckConnection = nil
+	end
+	for _, connection in ipairs(animationConnections) do
+		if connection then connection:Disconnect() end
+	end
+	animationConnections = {}
+	if meshReplacementConnection then
+		meshReplacementConnection:Disconnect()
+		meshReplacementConnection = nil
+	end
+	task.spawn(function()
+		task.wait(10)
+		local theme = game:GetService("ReplicatedStorage")
+			:FindFirstChild("ClientAssets")
+			and game.ReplicatedStorage.ClientAssets:FindFirstChild("Sounds")
+			and game.ReplicatedStorage.ClientAssets.Sounds:FindFirstChild("mus")
+			and game.ReplicatedStorage.ClientAssets.Sounds.mus:FindFirstChild("Game")
+			and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game:FindFirstChild("Round")
+			and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game.Round:FindFirstChild("SoloTheme")
+			and game.ReplicatedStorage.ClientAssets.Sounds.mus.Game.Round.SoloTheme:FindFirstChild("SonicSolo")
+		if theme then theme:Stop() end
+	end)
+end
+
+-- ─── SONIC ATTRIBUTE CHECK ────────────────────────────────────────────────────
+
+local function isSonic()
+	local model = getPlayerModel()
+	return model and model:GetAttribute("Character") == "Sonic"
+end
+
+local function onHeartbeat()
+	local sonicCheck = isSonic()
+	if sonicCheck ~= isCurrentlySonic then
+		isCurrentlySonic = sonicCheck
+		if isCurrentlySonic then
+			startScript()
+		else
+			stopScript()
+		end
+	end
+end
+
+-- ─── CHARACTER ADDED ──────────────────────────────────────────────────────────
+
+player.CharacterAdded:Connect(function(newChar)
+	character = newChar
+	humanoid = newChar:WaitForChild("Humanoid")
+	humanoidRootPart = newChar:WaitForChild("HumanoidRootPart")
+	playerModelCache = nil
+	monitorSpindashMesh()
+	setupCharacter(newChar)
+	for name in pairs(ANIMATIONS) do
+		if ANIMATIONS[name].track then
+			ANIMATIONS[name].track:Stop()
+			ANIMATIONS[name].track = nil
+		end
+	end
+	for name in pairs(ANIMATIONS) do loadAnimation(name) end
+	playAnimation("Idle")
+	table.insert(animationConnections, humanoid.StateChanged:Connect(updateAnimations))
+	table.insert(animationConnections, RunService.Heartbeat:Connect(updateAnimations))
+	table.insert(animationConnections, RunService.Heartbeat:Connect(disableAnimations))
+end)
+
+-- ─── BACKGROUND LOOPS ─────────────────────────────────────────────────────────
+
+task.spawn(function()
+	while true do
+		local playersFolder = workspace:FindFirstChild("Players")
+		if playersFolder then
+			local playerFolder = playersFolder:FindFirstChild(player.Name)
+			if playerFolder then
+				local defaultFolder = playerFolder:FindFirstChild("Default")
+				if defaultFolder then
+					local waist = defaultFolder:FindFirstChild("Waist")
+					local hrpDefault = defaultFolder:FindFirstChild("HumanoidRootPart")
+					if waist and waist:IsA("BasePart") then waist.Transparency = 1 end
+					if hrpDefault and hrpDefault:IsA("BasePart") then hrpDefault.Transparency = 1 end
+				end
+			end
+		end
+		task.wait(0.1)
+	end
+end)
+
+-- ─── INIT ─────────────────────────────────────────────────────────────────────
+
+monitorSpindashMesh()
+
+if isScriptActive then
+	setupCharacter(character)
+	for name in pairs(ANIMATIONS) do loadAnimation(name) end
+	playAnimation("Idle")
+	if humanoid then
+		table.insert(animationConnections, humanoid.StateChanged:Connect(updateAnimations))
+		table.insert(animationConnections, RunService.Heartbeat:Connect(updateAnimations))
+		table.insert(animationConnections, RunService.Heartbeat:Connect(disableAnimations))
+	end
+end
+
+local initialSonic = isSonic()
+if initialSonic then
+	startScript()
+else
+	showWaitingNotification()
+end
+isCurrentlySonic = initialSonic
+
+RunService.Heartbeat:Connect(onHeartbeat)
+
+Players.PlayerAdded:Connect(function(plr)
+	plr.CharacterAdded:Connect(function()
+		if highlightEnabled then
+			task.wait(0.5)
+			highlightPlayers(true)
+		end
+	end)
+end)
